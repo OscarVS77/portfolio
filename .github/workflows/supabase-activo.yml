@@ -1,0 +1,91 @@
+# Evita que Supabase pause por inactividad el proyecto kxqehlutocvdjfgmbdep.
+# Solo lee (GET) las columnas id y updated_at de coche_state. No escribe en la
+# base de datos ni muestra datos en el registro, que en este repositorio es público.
+name: Supabase activo
+
+on:
+  schedule:
+    - cron: "17 1,7,13,19 * * *" # cuatro veces al día, hora UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: supabase-activo
+  cancel-in-progress: false
+
+jobs:
+  leer:
+    name: Leer coche_state
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cinco lecturas de coche_state
+        shell: bash
+        env:
+          LECTURAS: "5"
+          PAUSA: "10"
+        run: |
+          set -uo pipefail
+          error() { echo "::error::$1"; exit 1; }
+
+          # La URL y la clave anon se leen de coche.html: si cambian allí, aquí también.
+          url=$(sed -nE "s/^const SUPA_URL *= *'([^']+)'.*/\1/p" coche.html | head -n 1)
+          clave=$(sed -nE "s/^const SUPA_KEY *= *'([^']+)'.*/\1/p" coche.html | head -n 1)
+          [ "$url" = "https://kxqehlutocvdjfgmbdep.supabase.co" ] || error "No encuentro en coche.html la URL esperada de Supabase."
+          [ -n "$clave" ] || error "No encuentro en coche.html la clave anon."
+
+          respuesta=$(mktemp)
+          trap 'rm -f "$respuesta"' EXIT
+
+          for n in $(seq 1 "$LECTURAS"); do
+            estado=$(curl --get --silent --max-time 30 --output "$respuesta" --write-out '%{http_code}' \
+              --header "apikey: $clave" --header "Authorization: Bearer $clave" \
+              "$url/rest/v1/coche_state?select=id,updated_at&id=in.(oscar,honda)") || true
+            [ "$estado" = "200" ] || error "Lectura $n: Supabase ha respondido $estado en lugar de 200."
+            jq -e 'type == "array" and (map(.id) | sort) == ["honda", "oscar"]' "$respuesta" >/dev/null 2>&1 \
+              || error "Lectura $n: no han llegado las filas oscar y honda."
+            echo "Lectura $n de $LECTURAS: 200, filas oscar y honda recibidas."
+            [ "$n" = "$LECTURAS" ] || sleep "$PAUSA"
+          done
+
+  # GitHub desactiva las tareas programadas de un repositorio público tras 60 días
+  # sin actividad. Si el último commit tiene 45 días o más, se añade un commit vacío:
+  # cuenta como actividad y no cambia ningún archivo.
+  mantener:
+    name: Evitar la desactivación a los 60 días
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Commit vacío si hace falta
+        shell: bash
+        env:
+          LIMITE_DIAS: "45"
+          RAMA: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Comprueba en cada ejecución que el permiso para subir sigue vigente.
+          git push --quiet --dry-run origin "HEAD:refs/heads/$RAMA"
+
+          dias=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          echo "Días desde el último commit: $dias (límite: $LIMITE_DIAS)."
+          if [ "$dias" -lt "$LIMITE_DIAS" ]; then
+            echo "No hace falta hacer nada."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --allow-empty -m "Mantener activa la tarea programada de Supabase (commit vacío)"
+          git push --quiet origin "HEAD:refs/heads/$RAMA"
+          echo "Commit vacío publicado."
