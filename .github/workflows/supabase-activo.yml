@@ -1,6 +1,6 @@
 # Evita que Supabase pause por inactividad el proyecto kxqehlutocvdjfgmbdep.
-# Solo lee (GET) las columnas id y updated_at de coche_state. No escribe en la
-# base de datos ni muestra datos en el registro, que en este repositorio es público.
+# Solo lee (GET) la tabla latido, que tiene una única fila sin datos personales. No
+# toca los datos de los vehículos, no escribe en la base de datos ni muestra datos.
 name: Supabase activo
 
 on:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   leer:
-    name: Leer coche_state
+    name: Leer latido
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -26,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cinco lecturas de coche_state
+      - name: Cinco lecturas de latido
         shell: bash
         env:
           LECTURAS: "5"
@@ -47,11 +47,11 @@ jobs:
           for n in $(seq 1 "$LECTURAS"); do
             estado=$(curl --get --silent --max-time 30 --output "$respuesta" --write-out '%{http_code}' \
               --header "apikey: $clave" --header "Authorization: Bearer $clave" \
-              "$url/rest/v1/coche_state?select=id,updated_at&id=in.(oscar,honda)") || true
+              "$url/rest/v1/latido?select=id") || true
             [ "$estado" = "200" ] || error "Lectura $n: Supabase ha respondido $estado en lugar de 200."
-            jq -e 'type == "array" and (map(.id) | sort) == ["honda", "oscar"]' "$respuesta" >/dev/null 2>&1 \
-              || error "Lectura $n: no han llegado las filas oscar y honda."
-            echo "Lectura $n de $LECTURAS: 200, filas oscar y honda recibidas."
+            jq -e '. == [{"id": 1}]' "$respuesta" >/dev/null 2>&1 \
+              || error "Lectura $n: no ha llegado la fila de latido."
+            echo "Lectura $n de $LECTURAS: 200, fila recibida."
             [ "$n" = "$LECTURAS" ] || sleep "$PAUSA"
           done
 
